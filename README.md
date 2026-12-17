@@ -1,8 +1,46 @@
-# SYNQT Android SDK
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/synqt-logo-negative.svg">
+    <img alt="Synqt" src="docs/images/synqt-logo-positive.svg" width="160">
+  </picture>
+</p>
+
+# SYNQT Android SDK (payment sheet)
 
 Take payments (SYNQT payins) in an Android app. The SDK can show a Synqt-branded payment sheet that asks the payer for exactly the details their payment method needs, send the payment, and tell you what to do next. You don't build or maintain any payment forms.
 
 It covers SYNQT API version 2 (spec 2.84): the direct API for all payment methods except CARD, and the hosted Payment Web App. CARD comes from a separate card add-on, available to PCI DSS compliant merchants on request from SYNQT.
+
+This package is the payment sheet and the Payment Web App. It depends on [synqt-android-core](https://github.com/synqt-pay/synqt-android-core), the API models and client, which Gradle installs with it. An app that makes payin calls without showing a sheet can depend on the core alone.
+
+## How the packages fit together
+
+The SYNQT Android SDK is three packages, so an app includes only what it uses.
+
+| Package | What it holds | Needs | Use it when |
+|---|---|---|---|
+| [synqt-android-core](https://github.com/synqt-pay/synqt-android-core) | The API models and client, and nothing else. No UI. The only package that talks to SYNQT. | Nothing from SYNQT but the API. | You build your own checkout screens, or you only call SYNQT from code, such as a service or a background job. |
+| **synqt-android-ui** (this package) | The payment sheet, its forms, strings, colours and fonts, and the hosted Payment Web App view. | Core | You want SYNQT to draw the payment sheet. This covers every payment method except CARD. |
+| [synqt-android-card](https://github.com/synqt-pay/synqt-android-card) | The card fields only: they draw, check and encrypt the card details. | UI (and so Core) | You are PCI DSS compliant, SYNQT has enabled CARD for your merchant account, and you want the sheet to take card payments. |
+
+**Core** is the only package that makes calls to SYNQT, so any app that creates payins or reads their status needs it. It works on its own, with no UI and no card code.
+
+**UI** holds only the payment sheet and requires Core. Gradle installs Core with it, so you add only `synqt-android-ui`.
+
+**Card** holds only the card fields and requires UI, and so Core. The UI package keeps the header, order summary, Pay button, errors and next steps; Card draws, checks and encrypts the card details and hands them back encrypted. Gradle installs UI and Core with it. Use the same release of all three. Card is available on request from SYNQT to PCI DSS compliant merchants. An app without it contains no card code, and neither Core nor UI ever sees a card number.
+
+
+<!--
+## Screenshots
+
+| Payment sheet (phone, light) | Payment sheet (phone, dark) | Payment sheet (tablet) |
+|---|---|---|
+| ![Payment sheet on a phone, light](docs/screenshots/payment-sheet-phone-light.png) | ![Payment sheet on a phone, dark](docs/screenshots/payment-sheet-phone-dark.png) | ![Payment sheet on a tablet](docs/screenshots/payment-sheet-tablet-light.png) |
+
+| Next step (QR code) | Pay offline (How to pay) | Field error |
+|---|---|---|
+| ![Next step with a QR code](docs/screenshots/next-step-qr.png) | ![How to pay offline](docs/screenshots/pay-offline.png) | ![A field error from SYNQT](docs/screenshots/field-error.png) |
+-->
 
 ## Requirements
 
@@ -17,7 +55,7 @@ Follow these in order. Steps 1 and 2 happen once; steps 3 to 7 happen for every 
 
 ### 1. Add the SDK to your project
 
-The SDK is on Maven Central as `com.synqt:synqt-android`. No token or extra repository is needed:
+The payment sheet is on Maven Central as `com.synqt:synqt-android-ui`, with `com.synqt:synqt-android-core` it depends on. No token or extra repository is needed:
 
 ```kotlin
 // settings.gradle.kts
@@ -30,14 +68,16 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.synqt:synqt-android:0.1.0")
+    implementation("com.synqt:synqt-android-ui:0.1.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7") // for viewModelScope, step 5
 }
 ```
 
 The SDK needs Java 17 (`compileOptions` in your app module) and declares the `INTERNET` permission, its two screens and the queries for the Zapper and SnapScan apps in its own manifest, so you add nothing to yours. Sync Gradle and build once to check it compiles.
 
-Apps that ship the SDK must include the Phosphor Icons MIT notice and the Instrument Sans OFL notice in `synqt-sdk/THIRD_PARTY_NOTICES.md` in this repo (the package itself doesn't carry it), for example on an open-source licences screen.
+The sheet's entry points are Kotlin extensions in `com.synqt.sdk`, so import the ones you use: `presentPaymentSheet`, `presentPaymentApp` and `directPaymentMethods` (plus `name` and `payerMessage` for the payer-facing text). Kotlin needs each extension function imported, as it does for any other.
+
+Apps that ship the SDK must include the Phosphor Icons MIT notice and the Instrument Sans OFL notice in `THIRD_PARTY_NOTICES.md` in this repo (the package itself doesn't carry it), for example on an open-source licences screen.
 
 ### 2. Add a token endpoint to your backend
 
@@ -227,8 +267,8 @@ A payin ID can be used once. Calling `create` again with the same ID is a safe r
 
 Every piece of text the SDK shows a payer is a string resource, so the sheet follows the phone's language once translations exist:
 
-- `synqt-sdk/src/main/res/values/synqt_strings.xml`: the sheet's own text (headings, buttons, next-step, error and failure messages). It is generated too, with the same wording in every SYNQT SDK.
-- `synqt-sdk/src/main/res/values/synqt_form_strings.xml`: method names, field labels, hints, validation messages and tile questions. It is generated with the code that uses it (see below).
+- `synqt-sdk-ui/src/main/res/values/synqt_strings.xml`: the sheet's own text (headings, buttons, next-step, error and failure messages). It is generated too, with the same wording in every SYNQT SDK.
+- `synqt-sdk-ui/src/main/res/values/synqt_form_strings.xml`: method names, field labels, hints, validation messages and tile questions. It is generated with the code that uses it (see below).
 
 To add a language, copy both files to `values-<language>` (for example `values-af` or `values-zu`) and translate the text, keeping the names and the `%1$s` placeholders. Names, amounts and bank names fill the placeholders at runtime. A string with no translation falls back to English. Two things stay in English whatever the language: SYNQT's own error descriptions and bank or provider names, which come from SYNQT's servers.
 
@@ -238,12 +278,12 @@ Because names and messages depend on the phone's language, `DirectPaymentMethod.
 
 - Never put the merchant's private key or secret key in an app. Tokens come from your backend, one per order, locked to the amount.
 - Only your backend's own status check proves a payment. The return URL, the sheet closing and `payin.status()` do not.
-- This SDK has no card code. CARD is offered only with the separate card add-on, available to PCI DSS compliant merchants on request from SYNQT, which draws, checks and encrypts the card fields itself. The add-on uses this SDK's add-on API (`com.synqt.sdk.addon`, behind the `SynqtAddonApi` opt-in), which apps never need.
+- This package has no card code. CARD is offered only with the separate card add-on, available to PCI DSS compliant merchants on request from SYNQT, which draws, checks and encrypts the card fields itself. The add-on uses this package's add-on API (`com.synqt.sdk.addon`, behind the `SynqtAddonApi` opt-in), which apps never need. The core's calls that the sheet and add-ons share are behind the `InternalSynqtApi` opt-in, for the same reason.
 - Payment details include personal information (ID numbers, account numbers, phone numbers, emails) covered by POPIA. Don't log requests, responses or `SynqtError` descriptions alongside customer data.
 
 ## Generated code and the SYNQT API version
 
-The payment method models (`PaymentMethods.kt`), the sheet's fields (`MethodFormData.kt`), all of the sheet's text (`synqt_form_strings.xml` and `synqt_strings.xml`), the colours (`synqt_colors.xml`, light and dark) and the shared field test cases (`FieldCasesTest.kt`) are generated from SYNQT's OpenAPI spec by a separate SYNQT app. CARD's raw card number fields are left out of this SDK, as they put the app in PCI DSS scope; only the card add-on has them.
+The sheet's fields (`MethodFormData.kt`), all of the sheet's text (`synqt_form_strings.xml` and `synqt_strings.xml`), the colours (`synqt_colors.xml`, light and dark) and the shared field test cases (`FieldCasesTest.kt`) are generated from SYNQT's OpenAPI spec by a separate SYNQT app. CARD's raw card number fields are left out of this SDK, as they put the app in PCI DSS scope; only the card add-on has them.
 
 They are generated from SYNQT API 2.84 today, and the spec lives with the generator app. A new SYNQT API version replaces the generated files in one commit, and every SYNQT SDK moves to the same version together, so they all ask payers for the same things in the same words.
 
@@ -253,8 +293,8 @@ Where SYNQT's spec says a payer must give "at least one of" several details (Abs
 
 ## Running the demo
 
-The demo app lives in the [synqt-examples](https://github.com/synqt-pay/synqt-examples) repo, under `android/`. This SDK is its `base` build variant. It installs the published SDK by default; with `-Psynqt.local=true` it builds this checkout instead, so clone that repo as `demos` next to this one to try changes before releasing them. Its README has the steps.
+The demo app lives in the [synqt-examples](https://github.com/synqt-pay/synqt-examples) repo, under `android/`. Its base build variant uses this package and the core. It installs the published packages by default; with `-Psynqt.local=true` it builds the `android-core` and `android-ui` checkouts next to `demos` instead, so clone those repos next to it to try changes before releasing them. Its README has the steps.
 
 ## Licence
 
-The SDK is licensed under the Apache License, Version 2.0: see `LICENSE` and `NOTICE`. The Instrument Sans font and the Phosphor icons it ships keep their own licences (SIL Open Font License and MIT), listed in `synqt-sdk/THIRD_PARTY_NOTICES.md`.
+The SDK is licensed under the Apache License, Version 2.0: see `LICENSE` and `NOTICE`. The Instrument Sans font and the Phosphor icons it ships keep their own licences (SIL Open Font License and MIT), listed in `THIRD_PARTY_NOTICES.md`.
