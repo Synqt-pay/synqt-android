@@ -77,7 +77,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.synqt:synqt-android-ui:0.1.0")
+    implementation("com.synqt:synqt-android-ui:0.3.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7") // for viewModelScope, step 5
 }
 ```
